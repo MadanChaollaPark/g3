@@ -9,6 +9,8 @@ g3-providers = { path = "../g3-providers" }
 g3-config = { path = "../g3-config" }
 g3-execution = { path = "../g3-execution" }
 g3-computer-control = { path = "../g3-computer-control" }
+g3-mcp = { path = "../g3-mcp" }
+g3-memory = { path = "../g3-memory" }
 tokio = { workspace = true }
 reqwest = { workspace = true }
 anyhow = { workspace = true }
@@ -43,6 +45,7 @@ tree-sitter-scheme = "0.24"
 streaming-iterator = "0.1"
 walkdir = "2.4"
 
+similar = "2"
 const_format = "0.2"
 
 [dev-dependencies]

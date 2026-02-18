@@ -1,0 +1,18 @@
+[package]
+name = "g3-mcp"
+version = "0.1.0"
+edition = "2021"
+description = "MCP (Model Context Protocol) client for G3 AI coding agent"
+
+[dependencies]
+g3-providers = { path = "../g3-providers" }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+async-trait = "0.1"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

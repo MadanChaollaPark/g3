@@ -1,4 +1,5 @@
 pub mod code_search;
+pub mod diff_preview;
 pub mod error_handling;
 pub mod feedback_extraction;
 pub mod project;
@@ -431,6 +432,8 @@ pub struct ContextWindow {
     pub cumulative_tokens: u32, // Track cumulative tokens across all interactions
     pub conversation_history: Vec<Message>,
     pub last_thinning_percentage: u32, // Track the last percentage at which we thinned
+    pub session_cost: g3_providers::CostBreakdown,
+    pub pricing: Option<g3_providers::ModelPricing>,
 }
 
 impl ContextWindow {
@@ -441,6 +444,20 @@ impl ContextWindow {
             cumulative_tokens: 0,
             conversation_history: Vec::new(),
             last_thinning_percentage: 0,
+            session_cost: g3_providers::CostBreakdown::default(),
+            pricing: None,
+        }
+    }
+
+    pub fn new_with_pricing(total_tokens: u32, pricing: Option<g3_providers::ModelPricing>) -> Self {
+        Self {
+            used_tokens: 0,
+            total_tokens,
+            cumulative_tokens: 0,
+            conversation_history: Vec::new(),
+            last_thinning_percentage: 0,
+            session_cost: g3_providers::CostBreakdown::default(),
+            pricing,
         }
     }
 
@@ -479,9 +496,19 @@ impl ContextWindow {
         // Do NOT update used_tokens - that's tracked via add_message to avoid double counting
         self.cumulative_tokens += usage.total_tokens;
 
+        // Compute and accumulate cost if pricing is set
+        if let Some(ref pricing) = self.pricing {
+            let cost = pricing.calculate_cost(usage);
+            debug!(
+                "Cost for this request: ${:.6} (input: ${:.6}, output: ${:.6})",
+                cost.total_cost, cost.input_cost, cost.output_cost
+            );
+            self.session_cost.accumulate(&cost);
+        }
+
         debug!(
-            "Updated cumulative tokens: {} (used: {}/{}, cumulative: {})",
-            usage.total_tokens, self.used_tokens, self.total_tokens, self.cumulative_tokens
+            "Updated cumulative tokens: {} (used: {}/{}, cumulative: {}, session_cost: ${:.4})",
+            usage.total_tokens, self.used_tokens, self.total_tokens, self.cumulative_tokens, self.session_cost.total_cost
         );
     }
 
@@ -1162,6 +1189,16 @@ pub struct Agent<W: UiWriter> {
     requirements_sha: Option<String>,
     /// Working directory for tool execution (set by --codebase-fast-start)
     working_dir: Option<String>,
+    /// Stack of file changes for undo support
+    undo_stack: diff_preview::UndoStack,
+    /// MCP (Model Context Protocol) manager for external tool servers
+    mcp_manager: Option<g3_mcp::McpManager>,
+    /// Persistent memory store for cross-session knowledge
+    memory_store: Option<g3_memory::MemoryStore>,
+    /// Budget limit in USD (from config)
+    budget_limit_usd: Option<f64>,
+    /// What to do when budget is exceeded
+    budget_action: g3_config::BudgetAction,
 }
 
 impl<W: UiWriter> Agent<W> {
@@ -1377,7 +1414,22 @@ impl<W: UiWriter> Agent<W> {
         let mut context_warnings = Vec::new();
         let context_length =
             Self::get_configured_context_length(&config, &providers, &mut context_warnings)?;
-        let mut context_window = ContextWindow::new(context_length);
+
+        // Resolve pricing: check config overrides first, then provider default
+        let pricing = {
+            let provider = providers.get(None)?;
+            let model_name = provider.model().to_string();
+            if let Some(override_pricing) = config.cost.pricing_overrides.get(&model_name) {
+                Some(g3_providers::ModelPricing::new(
+                    override_pricing.input_per_million,
+                    override_pricing.output_per_million,
+                ))
+            } else {
+                provider.pricing()
+            }
+        };
+
+        let mut context_window = ContextWindow::new_with_pricing(context_length, pricing);
 
         // Surface any context warnings to the user via UI
         for warning in context_warnings {
@@ -1438,8 +1490,63 @@ impl<W: UiWriter> Agent<W> {
             None
         };
 
-        // Capture macax_enabled before moving config
+        // Capture values before moving config
         let macax_enabled = config.macax.enabled;
+        let budget_limit_usd = config.cost.budget_limit_usd;
+        let budget_action = config.cost.budget_action.clone();
+
+        // Initialize MCP manager if configured
+        let mcp_manager = if config.mcp.enabled && !config.mcp.servers.is_empty() {
+            let mcp_configs: Vec<g3_mcp::McpServerConfig> = config
+                .mcp
+                .servers
+                .iter()
+                .map(|(name, server_config)| g3_mcp::McpServerConfig {
+                    name: name.clone(),
+                    command: server_config.command.clone(),
+                    args: server_config.args.clone(),
+                    env: server_config.env.clone(),
+                    timeout_seconds: server_config.timeout_seconds,
+                })
+                .collect();
+
+            match g3_mcp::McpManager::initialize(mcp_configs).await {
+                Ok(manager) => {
+                    info!(
+                        "MCP initialized: {} servers, {} tools",
+                        manager.server_count(),
+                        manager.tool_count()
+                    );
+                    Some(manager)
+                }
+                Err(e) => {
+                    warn!("Failed to initialize MCP: {}. Continuing without MCP.", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        // Initialize memory store if enabled in config
+        let memory_store = if config.memory.enabled {
+            let project_dir = std::env::current_dir()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| ".".to_string());
+            match g3_memory::MemoryStore::open(&project_dir, config.memory.db_path.as_deref()) {
+                Ok(mut store) => {
+                    store.set_max_memories(config.memory.max_memories_per_project);
+                    debug!("Memory store initialized for project: {}", project_dir);
+                    Some(store)
+                }
+                Err(e) => {
+                    warn!("Failed to initialize memory store: {}. Continuing without memory.", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
         Ok(Self {
             providers,
@@ -1473,7 +1580,32 @@ impl<W: UiWriter> Agent<W> {
             tool_call_count: 0,
             requirements_sha: None,
             working_dir: None,
+            undo_stack: diff_preview::UndoStack::new(),
+            mcp_manager,
+            memory_store,
+            budget_limit_usd,
+            budget_action,
         })
+    }
+
+    /// Undo the last N file changes
+    pub fn undo_last(&mut self, n: usize) -> Vec<diff_preview::UndoResult> {
+        self.undo_stack.undo_last(n)
+    }
+
+    /// Undo all file changes in the session
+    pub fn undo_all(&mut self) -> Vec<diff_preview::UndoResult> {
+        self.undo_stack.undo_all()
+    }
+
+    /// Get the number of changes on the undo stack
+    pub fn undo_stack_size(&self) -> usize {
+        self.undo_stack.len()
+    }
+
+    /// List all changes on the undo stack
+    pub fn list_changes(&self) -> Vec<String> {
+        self.undo_stack.list_changes()
     }
 
     /// Validate that the system prompt is the first message in the conversation history.
@@ -2165,6 +2297,24 @@ impl<W: UiWriter> Agent<W> {
         };
         self.context_window.add_message(user_message);
 
+        // Retrieve relevant memories from previous sessions and inject as context
+        if let Some(ref memory) = self.memory_store {
+            let retrieval_count = self.config.memory.retrieval_count;
+            match memory.search(description, retrieval_count) {
+                Ok(memories) => {
+                    if !memories.is_empty() {
+                        let memory_text = g3_memory::format_memories_for_context(&memories);
+                        let memory_msg = Message::new(MessageRole::System, memory_text);
+                        self.context_window.add_message(memory_msg);
+                        debug!("Injected {} memories into context", memories.len());
+                    }
+                }
+                Err(e) => {
+                    warn!("Failed to retrieve memories: {}", e);
+                }
+            }
+        }
+
         // Execute fast-discovery tool calls if provided (immediately after user message)
         if let Some(ref options) = discovery_options {
             self.ui_writer
@@ -2213,11 +2363,15 @@ impl<W: UiWriter> Agent<W> {
         let _has_native_tool_calling = provider.has_native_tool_calling();
         let _supports_cache_control = provider.supports_cache_control();
         let tools = if provider.has_native_tool_calling() {
-            Some(Self::create_tool_definitions(
+            let mut tool_defs = Self::create_tool_definitions(
                 self.config.webdriver.enabled,
                 self.config.macax.enabled,
                 self.config.computer_control.enabled,
-            ))
+            );
+            if let Some(ref mcp) = self.mcp_manager {
+                tool_defs.extend(mcp.get_all_tools());
+            }
+            Some(tool_defs)
         } else {
             None
         };
@@ -4331,7 +4485,20 @@ impl<W: UiWriter> Agent<W> {
                             if tool_call.tool == "final_output" {
                                 // Save context window BEFORE returning so the session log includes final_output
                                 self.save_context_window("completed");
-                                
+
+                                // Auto-store session summary to memory
+                                if let Some(ref memory) = self.memory_store {
+                                    if self.config.memory.auto_summarize_sessions {
+                                        let summary = g3_memory::extract_session_summary(&tool_result);
+                                        let session_id = self.session_id.as_deref().unwrap_or("unknown");
+                                        if let Err(e) = memory.store_session_summary(session_id, &summary) {
+                                            warn!("Failed to store session summary to memory: {}", e);
+                                        } else {
+                                            debug!("Stored session summary to memory");
+                                        }
+                                    }
+                                }
+
                                 // The summary was already displayed via print_final_output
                                 // Don't add it to full_response to avoid duplicate printing
                                 // full_response is intentionally left empty/unchanged
@@ -4369,11 +4536,15 @@ impl<W: UiWriter> Agent<W> {
                             // Ensure tools are included for native providers in subsequent iterations
                             let provider_for_tools = self.providers.get(None)?;
                             if provider_for_tools.has_native_tool_calling() {
-                                request.tools = Some(Self::create_tool_definitions(
+                                let mut tool_defs = Self::create_tool_definitions(
                                     self.config.webdriver.enabled,
                                     self.config.macax.enabled,
                                     self.config.computer_control.enabled,
-                                ));
+                                );
+                                if let Some(ref mcp) = self.mcp_manager {
+                                    tool_defs.extend(mcp.get_all_tools());
+                                }
+                                request.tools = Some(tool_defs);
                             }
 
                             // DO NOT add final_display_content to full_response here!
@@ -5192,6 +5363,26 @@ impl<W: UiWriter> Agent<W> {
 
                     debug!("Writing to file: {}", path);
 
+                    // Prepare change for undo stack (snapshot before writing)
+                    let change = diff_preview::prepare_write_file_change(path, content);
+
+                    // Diff preview: show diff and prompt for acceptance if enabled
+                    if self.config.agent.diff_preview && !self.is_autonomous {
+                        let original = change.original_content.as_deref().unwrap_or("");
+                        let diff_result = diff_preview::generate_diff(path, original, content);
+                        let (preview_lines, _truncated) = diff_preview::truncate_for_preview(&diff_result);
+                        self.ui_writer.print_diff_preview(
+                            path,
+                            &preview_lines,
+                            diff_result.is_new_file,
+                            diff_result.lines_added,
+                            diff_result.lines_removed,
+                        );
+                        if !self.ui_writer.prompt_accept_reject(path) {
+                            return Ok("Change rejected by user".to_string());
+                        }
+                    }
+
                     // Create parent directories if they don't exist
                     if let Some(parent) = std::path::Path::new(path).parent() {
                         if let Err(e) = std::fs::create_dir_all(parent) {
@@ -5204,6 +5395,7 @@ impl<W: UiWriter> Agent<W> {
 
                     match std::fs::write(path, content) {
                         Ok(()) => {
+                            self.undo_stack.push(change);
                             let line_count = content.lines().count();
                             let char_count = content.len();
                             Ok(format!(
@@ -5278,9 +5470,39 @@ impl<W: UiWriter> Agent<W> {
                         Err(e) => return Ok(format!("❌ {}", e)),
                     };
 
+                // Prepare change for undo stack
+                let change = diff_preview::prepare_str_replace_change(
+                    &file_path,
+                    &file_content,
+                    &result,
+                );
+
+                // Diff preview: show diff and prompt for acceptance if enabled
+                if self.config.agent.diff_preview && !self.is_autonomous {
+                    let diff_result = diff_preview::generate_diff(
+                        &file_path,
+                        &file_content,
+                        &result,
+                    );
+                    let (preview_lines, _truncated) = diff_preview::truncate_for_preview(&diff_result);
+                    self.ui_writer.print_diff_preview(
+                        &file_path,
+                        &preview_lines,
+                        diff_result.is_new_file,
+                        diff_result.lines_added,
+                        diff_result.lines_removed,
+                    );
+                    if !self.ui_writer.prompt_accept_reject(&file_path) {
+                        return Ok("Change rejected by user".to_string());
+                    }
+                }
+
                 // Write the result back to the file
                 match std::fs::write(&file_path, &result) {
-                    Ok(()) => Ok("✅ applied unified diff".to_string()),
+                    Ok(()) => {
+                        self.undo_stack.push(change);
+                        Ok("✅ applied unified diff".to_string())
+                    }
                     Err(e) => Ok(format!("❌ Failed to write to file '{}': {}", file_path, e)),
                 }
             }
@@ -6603,8 +6825,20 @@ impl<W: UiWriter> Agent<W> {
                 }
             }
             _ => {
-                warn!("Unknown tool: {}", tool_call.tool);
-                Ok(format!("❓ Unknown tool: {}", tool_call.tool))
+                // Check if this is an MCP tool
+                if g3_mcp::McpManager::is_mcp_tool(&tool_call.tool) {
+                    if let Some(ref mut mcp) = self.mcp_manager {
+                        match mcp.execute_tool_call(&tool_call.tool, tool_call.args.clone()).await {
+                            Ok(result) => Ok(format!("✅ MCP tool result:\n{}", result)),
+                            Err(e) => Ok(format!("❌ MCP tool error: {}", e)),
+                        }
+                    } else {
+                        Ok(format!("❌ MCP tool '{}' requested but MCP is not initialized", tool_call.tool))
+                    }
+                } else {
+                    warn!("Unknown tool: {}", tool_call.tool);
+                    Ok(format!("❓ Unknown tool: {}", tool_call.tool))
+                }
             }
         }
     }

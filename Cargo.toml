@@ -8,7 +8,11 @@ members = [
     "crates/g3-execution",
     "crates/g3-computer-control",
     "crates/g3-console",
-    "crates/g3-ensembles"
+    "crates/g3-ensembles",
+    "crates/g3-rag",
+    "crates/g3-mcp",
+    "crates/g3-pair",
+    "crates/g3-memory"
 ]
 resolver = "2"
 
@@ -32,6 +36,11 @@ tracing-subscriber = "0.3"
 config = "0.14"
 # Utilities
 uuid = { version = "1.0", features = ["v4"] }
+# File watching
+notify = "7.0"
+notify-debouncer-full = "0.4"
+# Diff computation
+similar = "2.6"
 
 [package]
 name = "g3"

@@ -128,3 +128,24 @@ browser = "safari"
 
 [macax]
 enabled = false
+
+# MCP (Model Context Protocol) - Connect to external tool servers
+# MCP enables G3 to discover and use tools from MCP-compatible servers
+# (databases, APIs, SaaS tools) without building each integration natively.
+#
+# [mcp]
+# enabled = true
+#
+# # Example: Filesystem access server
+# [mcp.servers.filesystem]
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "/home/user/project"]
+# timeout_seconds = 30
+#
+# # Example: GitHub integration server
+# [mcp.servers.github]
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-github"]
+# env = { GITHUB_TOKEN = "ghp_xxx" }
+#
+# Tools from MCP servers are namespaced as: mcp__<server_name>__<tool_name>

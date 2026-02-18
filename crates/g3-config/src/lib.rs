@@ -11,6 +11,74 @@ pub struct Config {
     pub computer_control: ComputerControlConfig,
     pub webdriver: WebDriverConfig,
     pub macax: MacAxConfig,
+    #[serde(default)]
+    pub mcp: McpConfig,
+    #[serde(default)]
+    pub workflow: WorkflowConfig,
+    #[serde(default)]
+    pub memory: MemoryConfig,
+    #[serde(default)]
+    pub cost: CostConfig,
+}
+
+/// Configuration for the commit-to-merge autopilot workflow
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkflowConfig {
+    /// Automatically create a feature branch before implementation
+    #[serde(default)]
+    pub auto_branch: bool,
+    /// Make intermediate commits after each player turn
+    #[serde(default)]
+    pub intermediate_commits: bool,
+    /// Automatically create a pull request after implementation
+    #[serde(default)]
+    pub auto_pr: bool,
+    /// Automatically monitor CI and attempt fixes on failure
+    #[serde(default)]
+    pub auto_ci_fix: bool,
+    /// Prefix for auto-created branch names (e.g., "g3/")
+    #[serde(default = "default_branch_prefix")]
+    pub branch_prefix: String,
+    /// Git remote name to push to
+    #[serde(default = "default_remote")]
+    pub remote: String,
+    /// Maximum number of CI fix attempts before giving up
+    #[serde(default = "default_max_ci_fix")]
+    pub max_ci_fix_attempts: u32,
+    /// Timeout in seconds for waiting on CI to complete
+    #[serde(default = "default_ci_timeout")]
+    pub ci_timeout_seconds: u64,
+}
+
+fn default_branch_prefix() -> String {
+    "g3/".to_string()
+}
+
+fn default_remote() -> String {
+    "origin".to_string()
+}
+
+fn default_max_ci_fix() -> u32 {
+    3
+}
+
+fn default_ci_timeout() -> u64 {
+    600
+}
+
+impl Default for WorkflowConfig {
+    fn default() -> Self {
+        Self {
+            auto_branch: false,
+            intermediate_commits: false,
+            auto_pr: false,
+            auto_ci_fix: false,
+            branch_prefix: default_branch_prefix(),
+            remote: default_remote(),
+            max_ci_fix_attempts: default_max_ci_fix(),
+            ci_timeout_seconds: default_ci_timeout(),
+        }
+    }
 }
 
 /// Provider configuration with named configs per provider type
@@ -127,6 +195,8 @@ pub struct AgentConfig {
     pub autonomous_max_retry_attempts: u32,
     #[serde(default = "default_check_todo_staleness")]
     pub check_todo_staleness: bool,
+    #[serde(default)]
+    pub diff_preview: bool,
 }
 
 fn default_check_todo_staleness() -> bool {
@@ -172,6 +242,130 @@ pub struct MacAxConfig {
 impl Default for MacAxConfig {
     fn default() -> Self {
         Self { enabled: false }
+    }
+}
+
+/// MCP (Model Context Protocol) configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub servers: HashMap<String, McpServerConfig>,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            servers: HashMap::new(),
+        }
+    }
+}
+
+/// Configuration for a single MCP server
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpServerConfig {
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: HashMap<String, String>,
+    #[serde(default = "default_mcp_timeout")]
+    pub timeout_seconds: u64,
+}
+
+fn default_mcp_timeout() -> u64 {
+    30
+}
+
+/// Persistent memory configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Path to the SQLite database file (default: ~/.config/g3/memory.db)
+    #[serde(default)]
+    pub db_path: Option<String>,
+    /// Maximum memories stored per project
+    #[serde(default = "default_max_memories_per_project")]
+    pub max_memories_per_project: usize,
+    /// Automatically store a session summary when a task completes
+    #[serde(default = "default_auto_summarize")]
+    pub auto_summarize_sessions: bool,
+    /// Number of relevant memories to retrieve at session start
+    #[serde(default = "default_retrieval_count")]
+    pub retrieval_count: usize,
+}
+
+fn default_max_memories_per_project() -> usize {
+    500
+}
+
+fn default_auto_summarize() -> bool {
+    true
+}
+
+fn default_retrieval_count() -> usize {
+    5
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            db_path: None,
+            max_memories_per_project: default_max_memories_per_project(),
+            auto_summarize_sessions: default_auto_summarize(),
+            retrieval_count: default_retrieval_count(),
+        }
+    }
+}
+
+/// Cost tracking and budget configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CostConfig {
+    /// Budget limit in USD; None = no limit
+    #[serde(default)]
+    pub budget_limit_usd: Option<f64>,
+    /// What to do when budget is exceeded
+    #[serde(default)]
+    pub budget_action: BudgetAction,
+    /// Per-model pricing overrides (model name -> pricing)
+    #[serde(default)]
+    pub pricing_overrides: HashMap<String, PricingOverride>,
+    /// Path to cost history file (defaults to ~/.config/g3/cost_history.json)
+    #[serde(default)]
+    pub cost_history_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum BudgetAction {
+    Hard,
+    Warn,
+}
+
+impl Default for BudgetAction {
+    fn default() -> Self {
+        Self::Warn
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PricingOverride {
+    pub input_per_million: f64,
+    pub output_per_million: f64,
+}
+
+impl Default for CostConfig {
+    fn default() -> Self {
+        Self {
+            budget_limit_usd: None,
+            budget_action: BudgetAction::default(),
+            pricing_overrides: HashMap::new(),
+            cost_history_path: None,
+        }
     }
 }
 
@@ -235,10 +429,15 @@ impl Default for Config {
                 max_retry_attempts: 3,
                 autonomous_max_retry_attempts: 6,
                 check_todo_staleness: true,
+                diff_preview: false,
             },
             computer_control: ComputerControlConfig::default(),
             webdriver: WebDriverConfig::default(),
             macax: MacAxConfig::default(),
+            mcp: McpConfig::default(),
+            workflow: WorkflowConfig::default(),
+            memory: MemoryConfig::default(),
+            cost: CostConfig::default(),
         }
     }
 }

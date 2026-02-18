@@ -1,0 +1,18 @@
+[package]
+name = "g3-memory"
+version = "0.1.0"
+edition = "2021"
+description = "Persistent memory and long-term knowledge store for G3 AI agent"
+
+[dependencies]
+rusqlite = { version = "0.31", features = ["bundled"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { workspace = true }
+dirs = "5.0"
+
+[dev-dependencies]
+tempfile = "3.8"
