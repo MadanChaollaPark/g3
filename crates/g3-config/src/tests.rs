@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use crate::Config;
+    use crate::{Config, ProviderConfigRef};
     use std::fs;
     use tempfile::TempDir;
 
@@ -15,6 +15,66 @@ max_actions_per_second = 10
 enabled = false
 safari_port = 4444
 "#
+    }
+
+    #[test]
+    fn test_azure_provider_config() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_path = temp_dir.path().join("test_config.toml");
+
+        let config_content = r#"
+[providers]
+default_provider = "azure.default"
+planner = "azure.planner"
+
+[providers.azure.default]
+endpoint = "https://example.services.ai.azure.com/anthropic"
+api_key = "test-key"
+deployment = "claude-sonnet"
+max_tokens = 64000
+temperature = 0.3
+
+[providers.azure.planner]
+endpoint = "https://planner.services.ai.azure.com/anthropic"
+api_key = "planner-key"
+deployment = "claude-opus"
+api_version = "2024-10-21"
+"#;
+
+        fs::write(&config_path, config_content).unwrap();
+
+        let config = Config::load(Some(config_path.to_str().unwrap())).unwrap();
+        let default_azure = config.get_azure_config("default").unwrap();
+        assert_eq!(default_azure.deployment, "claude-sonnet");
+        assert_eq!(default_azure.api_version, "2023-06-01");
+        assert_eq!(default_azure.max_tokens, Some(64000));
+        assert_eq!(default_azure.temperature, Some(0.3));
+
+        let planner_azure = config.get_azure_config("planner").unwrap();
+        assert_eq!(planner_azure.api_version, "2024-10-21");
+
+        assert!(matches!(
+            config.get_default_provider_config().unwrap(),
+            ProviderConfigRef::Azure(_)
+        ));
+        assert_eq!(
+            config.for_planner().unwrap().providers.default_provider,
+            "azure.planner"
+        );
+
+        let overridden = Config::load_with_overrides(
+            Some(config_path.to_str().unwrap()),
+            Some("azure.default".to_string()),
+            Some("claude-haiku".to_string()),
+        )
+        .unwrap();
+        assert_eq!(
+            overridden
+                .get_azure_config("default")
+                .unwrap()
+                .deployment,
+            "claude-haiku"
+        );
     }
 
     #[test]

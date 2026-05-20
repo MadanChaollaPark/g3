@@ -58,6 +58,7 @@ pub async fn register_providers(
     register_openai_compatible_providers(config, providers_to_register, &mut registry)?;
     register_anthropic_providers(config, providers_to_register, &mut registry)?;
     register_gemini_providers(config, providers_to_register, &mut registry)?;
+    register_azure_providers(config, providers_to_register, &mut registry)?;
     register_databricks_providers(config, providers_to_register, &mut registry).await?;
 
     // Set default provider
@@ -179,6 +180,29 @@ fn register_gemini_providers(
                 gemini_config.temperature,
             )?;
             registry.register(gemini_provider);
+        }
+    }
+    Ok(())
+}
+
+/// Register Azure AI providers from configuration.
+fn register_azure_providers(
+    config: &Config,
+    providers_to_register: &[String],
+    registry: &mut ProviderRegistry,
+) -> Result<()> {
+    for (name, azure_config) in &config.providers.azure {
+        if should_register(providers_to_register, "azure", name) {
+            let azure_provider = g3_providers::AzureProvider::new_with_name(
+                format!("azure.{}", name),
+                azure_config.endpoint.clone(),
+                azure_config.api_key.clone(),
+                azure_config.deployment.clone(),
+                Some(azure_config.api_version.clone()),
+                azure_config.max_tokens,
+                azure_config.temperature,
+            )?;
+            registry.register(azure_provider);
         }
     }
     Ok(())

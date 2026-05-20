@@ -766,6 +766,18 @@ impl<W: UiWriter> Agent<W> {
                     1_000_000 // Default for Gemini models
                 }
             }
+            "azure" => {
+                // Azure AI Claude models have large context windows.
+                if let Some(max_tokens) = provider_config::get_max_tokens(config, provider_name) {
+                    warnings.push(format!(
+                        "Context length falling back to max_tokens ({}) for provider={}",
+                        max_tokens, provider_name
+                    ));
+                    max_tokens
+                } else {
+                    200000
+                }
+            }
             _ => config.agent.fallback_default_max_tokens as u32,
         };
 

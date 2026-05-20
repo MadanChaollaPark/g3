@@ -52,6 +52,10 @@ pub struct ProvidersConfig {
     #[serde(default)]
     pub gemini: HashMap<String, GeminiConfig>,
 
+    /// Named Azure AI provider configs for Claude via Azure AI Model Catalog
+    #[serde(default)]
+    pub azure: HashMap<String, AzureConfig>,
+
     /// Multiple named OpenAI-compatible providers (e.g., openrouter, groq, etc.)
     #[serde(default)]
     pub openai_compatible: HashMap<String, OpenAIConfig>,
@@ -85,6 +89,21 @@ pub struct DatabricksConfig {
     pub max_tokens: Option<u32>,
     pub temperature: Option<f32>,
     pub use_oauth: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AzureConfig {
+    pub endpoint: String,
+    pub api_key: String,
+    pub deployment: String,
+    #[serde(default = "default_azure_api_version")]
+    pub api_version: String,
+    pub max_tokens: Option<u32>,
+    pub temperature: Option<f32>,
+}
+
+fn default_azure_api_version() -> String {
+    "2023-06-01".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -265,6 +284,7 @@ impl Default for Config {
                 databricks: databricks_configs,
                 embedded: HashMap::new(),
                 gemini: HashMap::new(),
+                azure: HashMap::new(),
                 openai_compatible: HashMap::new(),
             },
             agent: AgentConfig {
@@ -310,6 +330,11 @@ thinking_budget_tokens = 16000
 [providers.openai.player]
 api_key = "your-api-key"
 model = "gpt-5"
+
+[providers.azure.default]
+endpoint = "https://your-resource.services.ai.azure.com/anthropic"
+api_key = "your-azure-api-key"
+deployment = "your-claude-deployment-name"
 ```
 
 Each mode (planner, coach, player) can specify a full path like "<provider_type>.<config_name>".
@@ -490,11 +515,20 @@ impl Config {
                     );
                 }
             }
+            "azure" => {
+                if !self.providers.azure.contains_key(config_name) {
+                    anyhow::bail!(
+                        "Provider config 'azure.{}' not found. Available: {:?}",
+                        config_name,
+                        self.providers.azure.keys().collect::<Vec<_>>()
+                    );
+                }
+            }
             _ => {
                 // Check openai_compatible providers
                 if !self.providers.openai_compatible.contains_key(provider_type) {
                     anyhow::bail!(
-                        "Unknown provider type '{}'. Valid types: anthropic, openai, databricks, embedded, gemini, or openai_compatible names",
+                        "Unknown provider type '{}'. Valid types: anthropic, openai, databricks, embedded, gemini, azure, or openai_compatible names",
                         provider_type
                     );
                 }
@@ -607,6 +641,18 @@ impl Config {
                         ));
                     }
                 }
+                "azure" => {
+                    if let Some(ref mut azure_config) =
+                        config.providers.azure.get_mut(&config_name)
+                    {
+                        azure_config.deployment = model;
+                    } else {
+                        return Err(anyhow::anyhow!(
+                            "Provider config 'azure.{}' not found.",
+                            config_name
+                        ));
+                    }
+                }
                 _ => {
                     // Check openai_compatible
                     if let Some(ref mut compat_config) =
@@ -697,6 +743,11 @@ impl Config {
         self.providers.gemini.get(name)
     }
 
+    /// Get Azure config by name
+    pub fn get_azure_config(&self, name: &str) -> Option<&AzureConfig> {
+        self.providers.azure.get(name)
+    }
+
     /// Get the current default provider's config
     pub fn get_default_provider_config(&self) -> Result<ProviderConfigRef<'_>> {
         let (provider_type, config_name) =
@@ -733,6 +784,12 @@ impl Config {
                 .get(&config_name)
                 .map(ProviderConfigRef::Gemini)
                 .ok_or_else(|| anyhow::anyhow!("Gemini config '{}' not found", config_name)),
+            "azure" => self
+                .providers
+                .azure
+                .get(&config_name)
+                .map(ProviderConfigRef::Azure)
+                .ok_or_else(|| anyhow::anyhow!("Azure config '{}' not found", config_name)),
             _ => self
                 .providers
                 .openai_compatible
@@ -753,6 +810,7 @@ pub enum ProviderConfigRef<'a> {
     Databricks(&'a DatabricksConfig),
     Embedded(&'a EmbeddedConfig),
     Gemini(&'a GeminiConfig),
+    Azure(&'a AzureConfig),
     OpenAICompatible(&'a OpenAIConfig),
 }
 

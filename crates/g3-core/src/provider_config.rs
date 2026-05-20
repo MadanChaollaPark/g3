@@ -31,6 +31,7 @@ pub fn get_max_tokens(config: &Config, provider_name: &str) -> Option<u32> {
         "openai" => config.providers.openai.get(config_name)?.max_tokens,
         "databricks" => config.providers.databricks.get(config_name)?.max_tokens,
         "embedded" => config.providers.embedded.get(config_name)?.max_tokens,
+        "azure" => config.providers.azure.get(config_name)?.max_tokens,
         _ => None,
     }
 }
@@ -44,6 +45,7 @@ pub fn get_temperature(config: &Config, provider_name: &str) -> Option<f32> {
         "openai" => config.providers.openai.get(config_name)?.temperature,
         "databricks" => config.providers.databricks.get(config_name)?.temperature,
         "embedded" => config.providers.embedded.get(config_name)?.temperature,
+        "azure" => config.providers.azure.get(config_name)?.temperature,
         _ => None,
     }
 }
@@ -73,6 +75,7 @@ pub fn resolve_max_tokens(config: &Config, provider_name: &str) -> u32 {
         "databricks" => 32000,  // Databricks is passthru to Anthropic, match its defaults
         "openai" => 32000,      // OpenAI models support large outputs
         "embedded" => 8192,     // Embedded provider: let provider's effective_max_tokens() handle it
+        "azure" => 32000,       // Azure AI Claude models support large outputs
         _ => 16000,             // Generic fallback
     };
     let base = get_max_tokens(config, provider_name).unwrap_or(provider_default);
