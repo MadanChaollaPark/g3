@@ -177,17 +177,34 @@ temperature = 0.7                # 0.0-1.0
 - **Native tool calling**: Full support
 - **Custom endpoints**: Override base URL
 - **Streaming**: Real-time responses
+- **Authentication modes**: OpenAI API key or ChatGPT OAuth
 
 ### Configuration
 
+API-key auth is the default:
+
 ```toml
 [providers.openai.default]
-api_key = "sk-..."               # Required
+auth_mode = "api_key"            # Optional: default
+api_key = "sk-..."               # Optional if OPENAI_API_KEY is set
 model = "gpt-4-turbo"            # Model name
 max_tokens = 4096
 temperature = 0.1
 # base_url = "https://api.openai.com/v1"  # Optional
 ```
+
+ChatGPT OAuth is available for users who want to sign in with their ChatGPT account:
+
+```toml
+[providers.openai.chatgpt]
+auth_mode = "chatgpt"
+model = "gpt-5"
+max_tokens = 4096
+temperature = 0.1
+use_device_code = false          # Set true for SSH/headless terminals
+```
+
+ChatGPT OAuth opens the browser login flow by default, supports a device-code fallback, stores refreshable credentials in g3's auth cache, and uses the ChatGPT/Codex backend. Keep this distinct from normal OpenAI API-key usage: ChatGPT subscriptions and OpenAI API billing are separate systems.
 
 ### Available Models
 

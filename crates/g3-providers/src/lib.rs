@@ -217,7 +217,7 @@ pub struct CompletionResponse {
     pub model: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Usage {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
@@ -264,12 +264,14 @@ pub mod embedded;
 pub mod gemini;
 pub mod oauth;
 pub mod openai;
+pub mod openai_chatgpt_auth;
 
 pub use anthropic::AnthropicProvider;
 pub use databricks::DatabricksProvider;
 pub use embedded::EmbeddedProvider;
 pub use gemini::GeminiProvider;
 pub use openai::OpenAIProvider;
+pub use openai_chatgpt_auth::{OpenAIChatGptAuth, OpenAIChatGptAuthOptions};
 
 impl Message {
     /// Generate a unique message ID in format HHMMSS-XXX

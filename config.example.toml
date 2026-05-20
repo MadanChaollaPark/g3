@@ -46,6 +46,14 @@ model = "claude-sonnet-4-5"
 # api_key = "your-openai-api-key"
 # model = "gpt-4-turbo"
 
+# OpenAI ChatGPT OAuth example
+# This signs in with your ChatGPT account and uses the ChatGPT/Codex auth path.
+# It is separate from normal OpenAI API-key billing.
+# [providers.openai.chatgpt]
+# auth_mode = "chatgpt"
+# model = "gpt-5"
+# use_device_code = false        # Set true for SSH/headless terminals
+
 # OpenAI-compatible providers (OpenRouter, Groq, etc.)
 # [providers.openai_compatible.openrouter]
 # api_key = "your-openrouter-api-key"

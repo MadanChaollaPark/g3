@@ -57,13 +57,50 @@ pub struct ProvidersConfig {
     pub openai_compatible: HashMap<String, OpenAIConfig>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenAIAuthMode {
+    ApiKey,
+    #[serde(rename = "chatgpt", alias = "chat_gpt")]
+    ChatGpt,
+}
+
+impl Default for OpenAIAuthMode {
+    fn default() -> Self {
+        Self::ApiKey
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenAIConfig {
-    pub api_key: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
     pub model: String,
     pub base_url: Option<String>,
     pub max_tokens: Option<u32>,
     pub temperature: Option<f32>,
+    #[serde(default)]
+    pub auth_mode: Option<OpenAIAuthMode>,
+    #[serde(default)]
+    pub use_chatgpt_oauth: Option<bool>,
+    #[serde(default)]
+    pub oauth_issuer: Option<String>,
+    #[serde(default)]
+    pub oauth_client_id: Option<String>,
+    #[serde(default)]
+    pub oauth_port: Option<u16>,
+    #[serde(default)]
+    pub use_device_code: Option<bool>,
+}
+
+impl OpenAIConfig {
+    pub fn resolved_auth_mode(&self) -> OpenAIAuthMode {
+        if self.use_chatgpt_oauth.unwrap_or(false) {
+            OpenAIAuthMode::ChatGpt
+        } else {
+            self.auth_mode.unwrap_or_default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

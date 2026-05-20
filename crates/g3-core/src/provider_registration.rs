@@ -5,9 +5,12 @@
 //! cohesive module.
 
 use anyhow::Result;
-use g3_config::Config;
-use g3_providers::ProviderRegistry;
+use g3_config::{Config, OpenAIAuthMode, OpenAIConfig};
+use g3_providers::{OpenAIChatGptAuthOptions, OpenAIProvider, ProviderRegistry};
 use tracing::debug;
+
+const OPENAI_API_KEY_ENV: &str = "OPENAI_API_KEY";
+const OPENAI_CHATGPT_DEVICE_CODE_ENV: &str = "G3_OPENAI_CHATGPT_DEVICE_CODE";
 
 /// Determines which providers should be registered based on mode and configuration.
 ///
@@ -37,7 +40,11 @@ pub fn determine_providers_to_register(config: &Config, is_autonomous: bool) -> 
 /// A provider should be registered if:
 /// - Its full reference (e.g., "openai.default") is in the list, OR
 /// - Any provider of that type is in the list (e.g., "openai.*")
-fn should_register(providers_to_register: &[String], provider_type: &str, config_name: &str) -> bool {
+fn should_register(
+    providers_to_register: &[String],
+    provider_type: &str,
+    config_name: &str,
+) -> bool {
     let full_ref = format!("{}.{}", provider_type, config_name);
     providers_to_register
         .iter()
@@ -103,13 +110,10 @@ fn register_openai_providers(
 ) -> Result<()> {
     for (name, openai_config) in &config.providers.openai {
         if should_register(providers_to_register, "openai", name) {
-            let openai_provider = g3_providers::OpenAIProvider::new_with_name(
+            let openai_provider = create_openai_provider(
                 format!("openai.{}", name),
-                openai_config.api_key.clone(),
-                Some(openai_config.model.clone()),
-                openai_config.base_url.clone(),
-                openai_config.max_tokens,
-                openai_config.temperature,
+                openai_config,
+                &format!("openai.{}", name),
             )?;
             registry.register(openai_provider);
         }
@@ -125,9 +129,9 @@ fn register_openai_compatible_providers(
 ) -> Result<()> {
     for (name, openai_config) in &config.providers.openai_compatible {
         if should_register(providers_to_register, name, "default") {
-            let openai_provider = g3_providers::OpenAIProvider::new_with_name(
+            let openai_provider = OpenAIProvider::new_with_name(
                 name.clone(),
-                openai_config.api_key.clone(),
+                resolve_configured_api_key(openai_config, &format!("openai_compatible.{}", name))?,
                 Some(openai_config.model.clone()),
                 openai_config.base_url.clone(),
                 openai_config.max_tokens,
@@ -137,6 +141,78 @@ fn register_openai_compatible_providers(
         }
     }
     Ok(())
+}
+
+fn create_openai_provider(
+    provider_name: String,
+    openai_config: &OpenAIConfig,
+    config_ref: &str,
+) -> Result<OpenAIProvider> {
+    match openai_config.resolved_auth_mode() {
+        OpenAIAuthMode::ApiKey => OpenAIProvider::new_with_name(
+            provider_name,
+            resolve_openai_api_key(openai_config, config_ref)?,
+            Some(openai_config.model.clone()),
+            openai_config.base_url.clone(),
+            openai_config.max_tokens,
+            openai_config.temperature,
+        ),
+        OpenAIAuthMode::ChatGpt => OpenAIProvider::new_chatgpt_with_name(
+            provider_name,
+            Some(openai_config.model.clone()),
+            openai_config.base_url.clone(),
+            openai_config.max_tokens,
+            openai_config.temperature,
+            OpenAIChatGptAuthOptions {
+                issuer: openai_config.oauth_issuer.clone(),
+                client_id: openai_config.oauth_client_id.clone(),
+                redirect_port: openai_config.oauth_port,
+                use_device_code: openai_config
+                    .use_device_code
+                    .unwrap_or_else(openai_chatgpt_device_code_from_env),
+            },
+        ),
+    }
+}
+
+fn resolve_openai_api_key(openai_config: &OpenAIConfig, config_ref: &str) -> Result<String> {
+    openai_config
+        .api_key
+        .clone()
+        .filter(|key| !key.trim().is_empty())
+        .or_else(|| {
+            std::env::var(OPENAI_API_KEY_ENV)
+                .ok()
+                .filter(|key| !key.trim().is_empty())
+        })
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "{} uses OpenAI API-key auth but neither api_key nor {} is set",
+                config_ref,
+                OPENAI_API_KEY_ENV
+            )
+        })
+}
+
+fn resolve_configured_api_key(openai_config: &OpenAIConfig, config_ref: &str) -> Result<String> {
+    if openai_config.resolved_auth_mode() == OpenAIAuthMode::ChatGpt {
+        anyhow::bail!(
+            "{} is an openai_compatible provider and cannot use ChatGPT OAuth auth",
+            config_ref
+        );
+    }
+
+    openai_config
+        .api_key
+        .clone()
+        .filter(|key| !key.trim().is_empty())
+        .ok_or_else(|| anyhow::anyhow!("{} requires api_key", config_ref))
+}
+
+fn openai_chatgpt_device_code_from_env() -> bool {
+    std::env::var(OPENAI_CHATGPT_DEVICE_CODE_ENV)
+        .map(|value| matches!(value.to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
 }
 
 /// Register Anthropic providers from configuration.

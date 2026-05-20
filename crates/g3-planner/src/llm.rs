@@ -7,13 +7,18 @@
 
 use anyhow::{anyhow, Context, Result};
 use std::io::Write;
-use g3_config::Config;
+use g3_config::{Config, OpenAIAuthMode, OpenAIConfig};
 use g3_core::project::Project;
 use g3_core::Agent;
 use g3_core::error_handling::{classify_error, ErrorType};
-use g3_providers::{CompletionRequest, LLMProvider, Message, MessageRole};
+use g3_providers::{
+    CompletionRequest, LLMProvider, Message, MessageRole, OpenAIChatGptAuthOptions,
+};
 
 use crate::prompts;
+
+const OPENAI_API_KEY_ENV: &str = "OPENAI_API_KEY";
+const OPENAI_CHATGPT_DEVICE_CODE_ENV: &str = "G3_OPENAI_CHATGPT_DEVICE_CODE";
 
 /// Create an LLM provider for the planner based on config
 pub async fn create_planner_provider(
@@ -60,13 +65,10 @@ pub async fn create_planner_provider(
                 .get_openai_config(&config_name)
                 .ok_or_else(|| anyhow!("OpenAI config '{}' not found", config_name))?;
             
-            let provider = g3_providers::OpenAIProvider::new_with_name(
+            let provider = create_openai_provider(
                 format!("openai.{}", config_name),
-                openai_config.api_key.clone(),
-                Some(openai_config.model.clone()),
-                openai_config.base_url.clone(),
-                openai_config.max_tokens,
-                openai_config.temperature,
+                openai_config,
+                &format!("openai.{}", config_name),
             )?;
             Ok(Box::new(provider))
         }
@@ -103,6 +105,63 @@ pub async fn create_planner_provider(
             ))
         }
     }
+}
+
+fn create_openai_provider(
+    provider_name: String,
+    openai_config: &OpenAIConfig,
+    config_ref: &str,
+) -> Result<g3_providers::OpenAIProvider> {
+    match openai_config.resolved_auth_mode() {
+        OpenAIAuthMode::ApiKey => g3_providers::OpenAIProvider::new_with_name(
+            provider_name,
+            resolve_openai_api_key(openai_config, config_ref)?,
+            Some(openai_config.model.clone()),
+            openai_config.base_url.clone(),
+            openai_config.max_tokens,
+            openai_config.temperature,
+        ),
+        OpenAIAuthMode::ChatGpt => g3_providers::OpenAIProvider::new_chatgpt_with_name(
+            provider_name,
+            Some(openai_config.model.clone()),
+            openai_config.base_url.clone(),
+            openai_config.max_tokens,
+            openai_config.temperature,
+            OpenAIChatGptAuthOptions {
+                issuer: openai_config.oauth_issuer.clone(),
+                client_id: openai_config.oauth_client_id.clone(),
+                redirect_port: openai_config.oauth_port,
+                use_device_code: openai_config
+                    .use_device_code
+                    .unwrap_or_else(openai_chatgpt_device_code_from_env),
+            },
+        ),
+    }
+}
+
+fn resolve_openai_api_key(openai_config: &OpenAIConfig, config_ref: &str) -> Result<String> {
+    openai_config
+        .api_key
+        .clone()
+        .filter(|key| !key.trim().is_empty())
+        .or_else(|| {
+            std::env::var(OPENAI_API_KEY_ENV)
+                .ok()
+                .filter(|key| !key.trim().is_empty())
+        })
+        .ok_or_else(|| {
+            anyhow!(
+                "{} uses OpenAI API-key auth but neither api_key nor {} is set",
+                config_ref,
+                OPENAI_API_KEY_ENV
+            )
+        })
+}
+
+fn openai_chatgpt_device_code_from_env() -> bool {
+    std::env::var(OPENAI_CHATGPT_DEVICE_CODE_ENV)
+        .map(|value| matches!(value.to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
 }
 
 /// Generate a summary of requirements for planner_history.txt

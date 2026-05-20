@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use crate::Config;
+    use crate::{Config, OpenAIAuthMode};
     use std::fs;
     use tempfile::TempDir;
 
@@ -263,5 +263,38 @@ autonomous_max_retry_attempts = 6
 
         // Test that planner falls back to default provider
         assert_eq!(config.get_planner_provider(), "databricks.default");
+    }
+
+    #[test]
+    fn test_openai_chatgpt_oauth_config_does_not_require_api_key() {
+        let temp_dir = TempDir::new().unwrap();
+        let config_path = temp_dir.path().join("test_config.toml");
+
+        let config_content = format!(r#"
+[providers]
+default_provider = "openai.chatgpt"
+
+[providers.openai.chatgpt]
+auth_mode = "chatgpt"
+model = "gpt-5"
+use_device_code = true
+
+[agent]
+fallback_default_max_tokens = 32000
+enable_streaming = true
+timeout_seconds = 60
+auto_compact = true
+max_retry_attempts = 3
+autonomous_max_retry_attempts = 6
+{}"#, test_config_footer());
+
+        fs::write(&config_path, config_content).unwrap();
+
+        let config = Config::load(Some(config_path.to_str().unwrap())).unwrap();
+        let openai_config = config.get_openai_config("chatgpt").unwrap();
+
+        assert_eq!(openai_config.resolved_auth_mode(), OpenAIAuthMode::ChatGpt);
+        assert!(openai_config.api_key.is_none());
+        assert_eq!(openai_config.use_device_code, Some(true));
     }
 }

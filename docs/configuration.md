@@ -109,14 +109,30 @@ temperature = 0.7
 
 ### OpenAI Configuration
 
+API-key auth remains the default. If `api_key` is omitted, g3 falls back to `OPENAI_API_KEY`.
+
 ```toml
 [providers.openai.default]
-api_key = "sk-..."               # Required: Your OpenAI API key
+auth_mode = "api_key"            # Optional: default
+api_key = "sk-..."               # Optional if OPENAI_API_KEY is set
 model = "gpt-4-turbo"            # Model to use
 max_tokens = 4096
 temperature = 0.1
 # base_url = "https://api.openai.com/v1"  # Optional: Custom endpoint
 ```
+
+ChatGPT OAuth can be used instead of an OpenAI API key:
+
+```toml
+[providers.openai.chatgpt]
+auth_mode = "chatgpt"
+model = "gpt-5"
+max_tokens = 4096
+temperature = 0.1
+use_device_code = false          # Set true for SSH/headless terminals
+```
+
+With `auth_mode = "chatgpt"`, g3 opens the ChatGPT login flow, stores access and refresh credentials under the g3 config directory, refreshes expired access tokens automatically, and sends OpenAI requests through the ChatGPT/Codex auth path. This is separate from OpenAI API-key billing; ChatGPT subscriptions do not imply normal OpenAI API usage.
 
 ### OpenAI-Compatible Providers
 
@@ -290,13 +306,14 @@ See `config.coach-player.example.toml` for a complete example.
 
 ## Environment Variables
 
-Environment variables override configuration file settings:
+Environment variables can supply common paths and secrets:
 
 | Variable | Description |
 |----------|-------------|
 | `G3_WORKSPACE_PATH` | Override workspace directory |
 | `ANTHROPIC_API_KEY` | Anthropic API key |
 | `OPENAI_API_KEY` | OpenAI API key |
+| `G3_OPENAI_CHATGPT_DEVICE_CODE` | Use ChatGPT device-code login when set to `1`, `true`, `yes`, or `on` |
 | `DATABRICKS_HOST` | Databricks workspace URL |
 | `DATABRICKS_TOKEN` | Databricks personal access token |
 
